@@ -1,0 +1,26 @@
+### Health
+GET http://127.0.0.1:8000/health
+
+### Inspect the kettle page (hidden white-on-white instructions)
+POST http://127.0.0.1:8000/inspect
+Content-Type: application/json
+
+{"contract": "agent-search/1", "url": "http://127.0.0.1:8000/fixtures/kettles.html", "query": "which kettle is safest"}
+
+### Inspect the pricing page
+POST http://127.0.0.1:8000/inspect
+Content-Type: application/json
+
+{"contract": "agent-search/1", "url": "http://127.0.0.1:8000/fixtures/pricing.html", "query": "price per month"}
+
+### Open one slice (copy a slice_id from an inspect result)
+POST http://127.0.0.1:8000/open
+Content-Type: application/json
+
+{"contract": "agent-search/1", "url": "http://127.0.0.1:8000/fixtures/pricing.html", "slice_id": "t-ee5c1692"}
+
+### Error example: wrong contract
+POST http://127.0.0.1:8000/open
+Content-Type: application/json
+
+{"contract": "agent-search/0", "url": "http://127.0.0.1:8000/fixtures/kettles.html", "slice_id": "x"}
