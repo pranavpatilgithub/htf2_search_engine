@@ -42,6 +42,7 @@ BLOCKED_METADATA_HOSTS = {
 
 
 def _origin_tuple(url: str) -> tuple[str, str, int]:
+    """Extract normalized (scheme, hostname, effective_port) for strict same-origin comparisons."""
     p = urlparse(url)
     scheme = (p.scheme or "").lower()
     host = (p.hostname or "").lower()
@@ -50,12 +51,14 @@ def _origin_tuple(url: str) -> tuple[str, str, int]:
 
 
 def same_origin(url_a: str, url_b: str) -> bool:
+    """Return True if two URLs share the exact same scheme, hostname, and port."""
     if not url_a or not url_b:
         return False
     return _origin_tuple(url_a) == _origin_tuple(url_b)
 
 
 def _is_private_or_loopback_host(host: str) -> bool:
+    """Return True if `host` is localhost or a private, loopback, link-local, or reserved IP."""
     h = host.strip("[]").lower()
     if h in ("localhost", "localhost.localdomain"):
         return True
@@ -118,9 +121,11 @@ class AuthSessionStore:
     """In-memory cookie cache for benchmark test-site accounts. Never logs credentials."""
 
     def __init__(self) -> None:
+        """Initialize in-memory origin-scoped cookie storage for authenticated benchmark sessions."""
         self._cookies_by_scope: dict[str, tuple[tuple[str, str, int], str]] = {}
 
     def allowed_origin_url(self, target_url: str, account: AccountInput) -> str:
+        """Return the anchor origin URL where `account` credentials are permitted to be sent."""
         if account.login_url and account.login_url.strip():
             return account.login_url.strip()
         return target_url
@@ -128,6 +133,7 @@ class AuthSessionStore:
     def get_cookie_header_for_url(
         self, target_url: str, account: Optional[AccountInput]
     ) -> Optional[str]:
+        """Return the Cookie header for `target_url` only if it matches the account's allowed origin."""
         if account is None:
             return None
         anchor = self.allowed_origin_url(target_url, account)
@@ -158,6 +164,7 @@ class AuthSessionStore:
         account: Optional[AccountInput],
         force: bool = False,
     ) -> None:
+        """Authenticate against `account.login_url` (with CSRF form inspection) and cache session cookies."""
         if account is None or not account.login_url.strip():
             return
         if not (account.username or account.password):
@@ -379,6 +386,7 @@ async def _fetch_same_origin_stylesheets(
         return []
 
     async def _get_one(css_url: str) -> str:
+        """Fetch a single same-origin stylesheet up to 48 KB with a short timeout."""
         try:
             _, st, ct, data, truncated = await fetch_raw_url(
                 client,
@@ -398,6 +406,7 @@ async def _fetch_same_origin_stylesheets(
 
 
 def _scrub_plain_text(raw_text: str) -> tuple[str, list[WarningItem]]:
+    """Strip zero-width characters and planted injection lines from plain-text or JSON responses."""
     warnings: list[WarningItem] = []
     cleaned, _ = strip_zero_width(raw_text)
     kept: list[str] = []
@@ -423,9 +432,11 @@ async def load_and_parse_page(
     url: str,
     account: Optional[AccountInput] = None,
 ) -> ParsedPage:
+    """Fetch, sanitize, slice, and cache a URL (HTML, PDF, or plain text), coalescing concurrent requests."""
     norm_url = validate_http_url(url, allow_private=True)
 
     async def _loader() -> ParsedPage:
+        """Inner cache-miss loader that fetches raw bytes and routes them to the right parser."""
         final_url, status, ctype, body, truncated = await fetch_raw_url(
             client, norm_url, account=account
         )

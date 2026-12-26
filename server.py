@@ -49,6 +49,7 @@ state = AppState()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    """Initialize shared async HTTP client and URL page cache on startup, and close cleanly on shutdown."""
     limits = httpx.Limits(max_connections=64, max_keepalive_connections=24)
     state.client = httpx.AsyncClient(limits=limits, http2=False)
     state.cache = AsyncPageCache()
@@ -84,6 +85,7 @@ def _log_call_redacted(entry: dict[str, Any]) -> None:
 
 
 def _error_json(code: str, message: str, status_code: int = 400) -> JSONResponse:
+    """Format an error reply strictly matching the agent-search/1 `{ error: { code, message } }` contract."""
     _log_call_redacted({"event": "error", "code": code, "message": message[:200], "status": status_code})
     return JSONResponse(
         status_code=status_code,
@@ -93,11 +95,13 @@ def _error_json(code: str, message: str, status_code: int = 400) -> JSONResponse
 
 @app.exception_handler(EngineError)
 async def handle_engine_error(_request: Request, exc: EngineError) -> JSONResponse:
+    """Translate domain EngineError exceptions into structured JSON error replies."""
     return _error_json(exc.code, exc.message, status_code=exc.status_code)
 
 
 @app.exception_handler(RequestValidationError)
 async def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return a redacted validation error without echoing raw request values (protects account credentials)."""
     # Redact any input values from validation errors so credentials are never echoed
     locs = [".".join(str(p) for p in err.get("loc", [])) for err in exc.errors()[:3]]
     msg = f"Invalid request fields: {', '.join(locs)}" if locs else "Invalid request payload."
@@ -106,16 +110,19 @@ async def handle_validation_error(_request: Request, exc: RequestValidationError
 
 @app.exception_handler(StarletteHTTPException)
 async def handle_http_exception(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Convert standard Starlette/FastAPI HTTP exceptions into agent-search/1 error JSON."""
     code = "not_found" if exc.status_code == 404 else "unsupported" if exc.status_code < 500 else "internal"
     return _error_json(code, str(exc.detail or "HTTP error"), status_code=exc.status_code)
 
 
 @app.exception_handler(Exception)
 async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+    """Catch unexpected server exceptions and return a safe `internal` error without leaking internals."""
     return _error_json("internal", f"Internal engine error ({type(exc).__name__}).", status_code=500)
 
 
 def _require_contract(contract: str) -> None:
+    """Verify the request declares the supported `agent-search/1` contract version."""
     if contract != CONTRACT_VERSION:
         raise EngineError(
             "unsupported",
@@ -125,10 +132,12 @@ def _require_contract(contract: str) -> None:
 
 
 def _json_byte_len(payload: dict[str, Any]) -> int:
+    """Measure the UTF-8 serialized byte size of a JSON response payload."""
     return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
 def _dedup_warnings(warnings: list[WarningItem]) -> list[WarningItem]:
+    """Clamp warning details to 300 chars and remove duplicate (code, detail) entries."""
     seen: set[tuple[str, str]] = set()
     out: list[WarningItem] = []
     for w in warnings:
@@ -142,6 +151,7 @@ def _dedup_warnings(warnings: list[WarningItem]) -> list[WarningItem]:
 
 @app.post("/find")
 async def find_endpoint(req: FindRequest) -> JSONResponse:
+    """Handle POST /find: return up to 10 ranked sources with dates, trust scores, and reasons within 64 KiB."""
     t0 = time.perf_counter()
     _require_contract(req.contract)
     results = await run_find(state.client, state.cache, req)
@@ -170,6 +180,7 @@ async def find_endpoint(req: FindRequest) -> JSONResponse:
 
 @app.post("/inspect")
 async def inspect_endpoint(req: InspectRequest) -> JSONResponse:
+    """Handle POST /inspect: return a ranked outline of slices and page warnings without sending full page text."""
     t0 = time.perf_counter()
     _require_contract(req.contract)
     page = await load_and_parse_page(state.client, state.cache, req.url, account=req.account)
@@ -210,6 +221,7 @@ async def inspect_endpoint(req: InspectRequest) -> JSONResponse:
 
 @app.post("/open")
 async def open_endpoint(req: OpenRequest) -> JSONResponse:
+    """Handle POST /open: return only the requested slice content, date, and warnings within 256 KiB."""
     t0 = time.perf_counter()
     _require_contract(req.contract)
     page = await load_and_parse_page(state.client, state.cache, req.url, account=req.account)
@@ -267,6 +279,7 @@ async def open_endpoint(req: OpenRequest) -> JSONResponse:
 
 
 def main() -> None:
+    """Parse --host/--port CLI flags and run the local Uvicorn HTTP server."""
     parser = argparse.ArgumentParser(description="HTF2 Agent Search Engine")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")

@@ -88,6 +88,7 @@ def stem_token(tok: str) -> str:
 
 
 def tokenize(text: str, drop_stopwords: bool = True, include_stems: bool = True) -> list[str]:
+    """Split text into lowercase alphanumeric tokens, optionally removing stopwords and adding stemmed forms."""
     raw_toks = TOKEN_RE.findall(text.lower())
     if drop_stopwords:
         filtered = [t for t in raw_toks if t not in STOPWORDS]
@@ -105,6 +106,7 @@ def tokenize(text: str, drop_stopwords: bool = True, include_stems: bool = True)
 
 
 def expand_query_tokens(q_tokens: list[str]) -> list[str]:
+    """Expand query tokens with domain synonyms (e.g. schedule <-> timetable/departures) to improve recall."""
     expanded = list(q_tokens)
     seen = set(expanded)
     for t in q_tokens:

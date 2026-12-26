@@ -116,6 +116,7 @@ class RawCandidate:
 
 
 def extract_date_from_url_or_text(url: str, text: str) -> Optional[str]:
+    """Infer a YYYY-MM-DD date from URL path segments (e.g. /2025/02/10/) or snippet text."""
     m_url = URL_DATE_RE.search(url)
     if m_url:
         return f"{m_url.group(1)}-{m_url.group(2)}-{m_url.group(3)}"
@@ -123,6 +124,7 @@ def extract_date_from_url_or_text(url: str, text: str) -> Optional[str]:
 
 
 def estimate_domain_trust(url: str, is_benchmark_source: bool = False) -> float:
+    """Estimate baseline domain authority (0.0 to 1.0) favoring official docs, .gov/.edu, and primary repos."""
     host = (urlparse(url).hostname or "").lower()
     if is_benchmark_source:
         return 0.88
@@ -141,6 +143,7 @@ def estimate_domain_trust(url: str, is_benchmark_source: bool = False) -> float:
 
 
 def _days_old(iso_date: Optional[str]) -> Optional[int]:
+    """Compute how many days old a YYYY-MM-DD date is relative to today."""
     if not iso_date:
         return None
     try:
@@ -153,6 +156,7 @@ def _days_old(iso_date: Optional[str]) -> Optional[int]:
 
 
 def _detect_versions(text: str) -> dict[str, int]:
+    """Detect product major versions (e.g. 'Tailwind 4', 'Django 5') mentioned in a title or snippet."""
     versions: dict[str, int] = {}
     for m in PRODUCT_VERSION_RE.finditer(text):
         prod = re.sub(r"\s+", "", m.group(1).lower()).replace("css", "").replace(".js", "")
@@ -167,6 +171,7 @@ def _detect_versions(text: str) -> dict[str, int]:
 
 
 def _build_role_search_query(query: str, role: str) -> str:
+    """Tailor a secondary search query to the caller's role (finance, security, engineering, or custom)."""
     r = role.strip()
     if FINANCE_ROLE_RE.search(r):
         return f"{query} pricing billing cost charges per request"
@@ -178,6 +183,7 @@ def _build_role_search_query(query: str, role: str) -> str:
 
 
 def _role_alignment_bonus(role: Optional[str], url: str, combined_text: str, matched_role_q: bool = False) -> float:
+    """Score how strongly a candidate URL and snippet match the requested user role."""
     if not role or not role.strip():
         return 0.0
     bonus = 0.14 if matched_role_q else 0.0
@@ -223,6 +229,7 @@ def rerank_and_format(
     freshness: Optional[FreshnessInput],
     is_benchmark_source: bool = False,
 ) -> list[FindResult]:
+    """Deduplicate, filter by freshness, and rerank candidates by relevance, recency, version, trust, and role."""
     if not candidates:
         return []
 
@@ -394,6 +401,7 @@ def rerank_and_format(
 
 
 def _build_search_query_url(search_url: str, query: str, param_name: str = "q") -> str:
+    """Attach `query` to a benchmark test-site search_url via placeholder or query parameter."""
     if "{query}" in search_url:
         return search_url.replace("{query}", httpx.QueryParams({"q": query})["q"])
     if "{q}" in search_url:
@@ -434,6 +442,7 @@ def _detect_html_search_form(html: str, base_url: str) -> Optional[tuple[str, st
 
 
 def _parse_json_search_payload(payload: Any, base_url: str) -> list[RawCandidate]:
+    """Extract search candidates from common JSON search response shapes (results/items/hits/list)."""
     items: list[Any] = []
     if isinstance(payload, list):
         items = payload
@@ -488,6 +497,7 @@ def _parse_json_search_payload(payload: Any, base_url: str) -> list[RawCandidate
 
 
 def _parse_html_search_results(html: str, base_url: str) -> list[RawCandidate]:
+    """Extract search result links, titles, dates, and nearby snippets from an HTML search or index page."""
     try:
         soup = BeautifulSoup(html, "lxml")
     except Exception:
@@ -577,6 +587,7 @@ async def _enrich_candidate_from_page(
     account: Any,
     timeout_sec: float,
 ) -> None:
+    """Fetch and parse a test-site candidate to fill missing dates, outdated/injection flags, and top slice snippet."""
     try:
         page = await asyncio.wait_for(
             load_and_parse_page(client, cache, cand.url, account=account),
@@ -608,6 +619,7 @@ async def search_benchmark_source(
     cache: AsyncPageCache,
     req: FindRequest,
 ) -> list[FindResult]:
+    """Query a benchmark-supplied `source.search_url` (JSON, HTML, or <form>), enrich candidates, and rank results."""
     assert req.source is not None
     base_search_url = validate_http_url(req.source.search_url)
     query_url = _build_search_query_url(base_search_url, req.query)
@@ -687,6 +699,7 @@ async def _tavily_single_call(
     freshness: Optional[FreshnessInput],
     is_role_query: bool = False,
 ) -> list[RawCandidate]:
+    """Execute one Tavily Search API request and normalize its hits into RawCandidate objects."""
     payload: dict[str, Any] = {
         "query": query_str,
         "search_depth": "basic",
@@ -750,6 +763,7 @@ async def _tavily_single_call(
 
 
 async def search_tavily(client: httpx.AsyncClient, req: FindRequest) -> list[RawCandidate]:
+    """Run Tavily search — firing parallel base + role-specific queries whenever `req.role` is set."""
     if not TAVILY_API_KEY:
         return []
 
@@ -777,6 +791,7 @@ async def run_find(
     cache: AsyncPageCache,
     req: FindRequest,
 ) -> list[FindResult]:
+    """Dispatch /find either to a benchmark test site (`source.search_url`) or to open-web Tavily search."""
     q = req.query.strip()
     if not q:
         return []

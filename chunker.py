@@ -34,6 +34,7 @@ CHART_KEYWORD_RE = re.compile(
 
 
 def estimate_tokens(text: str) -> int:
+    """Estimate BPE token count quickly using word and 4-char chunk heuristics."""
     if not text or not text.strip():
         return 0
     words = len(text.split())
@@ -42,6 +43,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def slugify(text: str, max_len: int = 40) -> str:
+    """Turn a heading or title into a clean URL-safe slug for deterministic slice IDs."""
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     if not slug:
         slug = "slice"
@@ -49,6 +51,7 @@ def slugify(text: str, max_len: int = 40) -> str:
 
 
 def inline_to_markdown(node: Tag | NavigableString) -> str:
+    """Convert inline HTML elements (bold, italic, code, links, images) into lightweight Markdown."""
     if isinstance(node, NavigableString):
         return re.sub(r"[ \t\r\n]+", " ", str(node))
     if not isinstance(node, Tag):
@@ -81,12 +84,14 @@ def inline_to_markdown(node: Tag | NavigableString) -> str:
 
 
 def clean_inline_text(tag: Tag) -> str:
+    """Render an HTML element's inline Markdown and normalize extra whitespace."""
     raw = inline_to_markdown(tag)
     lines = [re.sub(r" {2,}", " ", ln).strip() for ln in raw.splitlines()]
     return "\n".join(ln for ln in lines if ln)
 
 
 def _expand_tr_grid(rows_tags: list[Tag]) -> list[list[str]]:
+    """Expand <tr>/<th>/<td> elements with colspan and rowspan into a rectangular 2D string grid."""
     grid: dict[tuple[int, int], str] = {}
     max_col = 0
     num_rows = len(rows_tags)
@@ -193,6 +198,7 @@ def extract_html_table_matrix(table_tag: Tag) -> list[list[str]]:
 
 
 def extract_aria_table_matrix(role_table: Tag) -> list[list[str]]:
+    """Extract rows and cells from ARIA role='table' or role='grid' containers into a 2D matrix."""
     matrix: list[list[str]] = []
     has_colheader = False
     for r_idx, row_el in enumerate(role_table.find_all(attrs={"role": re.compile(r"^row$", re.I)})):
@@ -282,6 +288,7 @@ def detect_pricing_or_card_grid(container: Tag) -> Optional[list[list[str]]]:
 def matrix_to_markdown_chunks(
     matrix: list[list[str]], max_tokens: int = MAX_TABLE_SLICE_TOKENS
 ) -> list[str]:
+    """Render a 2D table matrix to Markdown, splitting large tables by row while repeating headers."""
     if not matrix:
         return []
     col_count = max(len(r) for r in matrix)
@@ -423,6 +430,7 @@ def extract_chart_text(tag: Tag) -> Optional[str]:
 
 
 def format_list(list_tag: Tag) -> str:
+    """Format HTML <ul>, <ol>, or <dl> elements into readable Markdown lists."""
     name = (list_tag.name or "").lower()
     items: list[str] = []
     if name == "dl":
@@ -449,6 +457,7 @@ def format_list(list_tag: Tag) -> str:
 
 
 def format_code_block(pre_tag: Tag, max_tokens: int = MAX_SLICE_TOKENS) -> list[str]:
+    """Wrap <pre> code in fenced Markdown blocks, splitting only at line boundaries if oversized."""
     code_el = pre_tag.find("code")
     lang = ""
     if isinstance(code_el, Tag):
@@ -479,6 +488,7 @@ def format_code_block(pre_tag: Tag, max_tokens: int = MAX_SLICE_TOKENS) -> list[
 
 
 def split_oversized_prose(text: str, max_tokens: int = MAX_SLICE_TOKENS) -> list[str]:
+    """Split a single long prose block along sentence or word boundaries to stay under `max_tokens`."""
     if estimate_tokens(text) <= max_tokens:
         return [text]
     sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
@@ -530,21 +540,25 @@ def _deduplicate_raw_items(
 
 
 def slice_soup(soup: BeautifulSoup, page_title: str = "Document") -> list[ParsedSlice]:
+    """Walk a sanitized HTML DOM in document order and emit typed slices (section, table, chart) with breadcrumbs."""
     root = soup.body if isinstance(soup.body, Tag) else soup
     headings: dict[int, str] = {}
     raw_items: list[tuple[SliceKind, str, str, str]] = []
     prose_buf: list[str] = []
 
     def current_breadcrumb() -> str:
+        """Build the active heading hierarchy path (e.g. 'API > Uploads > Rate Limits')."""
         vals = [h for _, h in sorted(headings.items()) if h]
         return " > ".join(vals) if vals else page_title
 
     def current_title() -> str:
+        """Return the deepest active heading, falling back to the page title."""
         if headings:
             return headings[max(headings.keys())]
         return page_title
 
     def flush_prose() -> None:
+        """Emit accumulated prose paragraphs as one section slice and clear the buffer."""
         if not prose_buf:
             return
         combined = "\n\n".join(prose_buf).strip()
@@ -553,6 +567,7 @@ def slice_soup(soup: BeautifulSoup, page_title: str = "Document") -> list[Parsed
             raw_items.append(("section", current_title(), current_breadcrumb(), combined))
 
     def append_prose_piece(piece: str) -> None:
+        """Add a prose or code block to the current buffer, flushing once it reaches target slice size."""
         piece = piece.strip()
         if not piece:
             return
@@ -565,6 +580,7 @@ def slice_soup(soup: BeautifulSoup, page_title: str = "Document") -> list[Parsed
                 flush_prose()
 
     def walk(node: Tag | NavigableString) -> None:
+        """Recursively traverse DOM nodes to extract headings, tables, charts, lists, code, and prose."""
         if isinstance(node, NavigableString):
             txt = re.sub(r"\s+", " ", str(node)).strip()
             if txt:
@@ -793,13 +809,16 @@ def slice_plain_text(text: str, page_title: str = "Document") -> list[ParsedSlic
     in_table = False
 
     def cur_breadcrumb() -> str:
+        """Return the current Markdown heading breadcrumb path."""
         vals = [h for _, h in sorted(headings.items()) if h]
         return " > ".join(vals) if vals else page_title
 
     def cur_title() -> str:
+        """Return the deepest active Markdown heading or fallback page title."""
         return headings[max(headings.keys())] if headings else page_title
 
     def flush(kind: SliceKind = "section") -> None:
+        """Flush buffered plain-text or Markdown table lines into slices with repeated table headers."""
         if not buf:
             return
         body = "\n".join(buf).strip()
@@ -898,12 +917,14 @@ def slice_plain_text(text: str, page_title: str = "Document") -> list[ParsedSlic
 
 
 def html_to_markdown(html: str) -> str:
+    """Backward-compatible helper that sanitizes HTML and joins all extracted slices into Markdown."""
     res = sanitize_html(html)
     slices = slice_soup(res.soup, res.title)
     return "\n\n".join(s.content for s in slices)
 
 
 def chunk(md: str, max_chars: int = 1500) -> list[dict[str, str]]:
+    """Backward-compatible helper that slices Markdown text into structured dictionaries."""
     slices = slice_plain_text(md)
     return [
         {"title": s.title, "content": s.content, "kind": s.kind, "slice_id": s.slice_id}

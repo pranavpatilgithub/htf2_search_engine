@@ -127,11 +127,13 @@ class SanitizeResult:
 
 
 def strip_zero_width(text: str) -> tuple[str, int]:
+    """Remove zero-width, bidi override, and Unicode tag characters from text, returning (cleaned, count)."""
     cleaned, count = ZERO_WIDTH_RE.subn("", text)
     return cleaned, count
 
 
 def normalize_date_str(raw: Optional[str]) -> Optional[str]:
+    """Parse common ISO or English date strings into YYYY-MM-DD, returning None if unrecognized."""
     if not raw or not isinstance(raw, str):
         return None
     raw = raw.strip()
@@ -157,6 +159,7 @@ def normalize_date_str(raw: Optional[str]) -> Optional[str]:
 
 
 def _extract_jsonld_dates(data: Any) -> list[str]:
+    """Recursively collect dateModified/datePublished values from a parsed JSON-LD object."""
     found: list[str] = []
     if isinstance(data, dict):
         for key in ("dateModified", "datePublished", "dateCreated", "uploadDate"):
@@ -174,6 +177,7 @@ def _extract_jsonld_dates(data: Any) -> list[str]:
 
 
 def extract_page_date(soup: BeautifulSoup) -> Optional[str]:
+    """Find the best YYYY-MM-DD page date from JSON-LD, <meta> tags, <time> elements, or visible date labels."""
     for script in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
         raw = script.string or script.get_text()
         if not raw:
@@ -225,6 +229,7 @@ def extract_page_date(soup: BeautifulSoup) -> Optional[str]:
 
 
 def extract_page_title(soup: BeautifulSoup) -> str:
+    """Extract the page title from <title>, OpenGraph og:title, or the first <h1>."""
     if soup.title and soup.title.string:
         t = soup.title.string.strip()
         if t:
@@ -241,6 +246,7 @@ def extract_page_title(soup: BeautifulSoup) -> str:
 
 
 def parse_css_declarations(style_text: str) -> dict[str, str]:
+    """Parse a CSS declaration block (e.g. 'color: white; display: none') into a lowercase dict."""
     props: dict[str, str] = {}
     for part in style_text.split(";"):
         if ":" not in part:
@@ -315,6 +321,7 @@ def parse_stylesheet_rules(soup: BeautifulSoup, extra_css_texts: Optional[list[s
 
 
 def _matches_single_selector(tag: Tag, sel: str) -> bool:
+    """Check whether a single CSS selector (tag, .class, #id, or combination) matches `tag`."""
     if not sel or sel == "*":
         return True
     tname = (tag.name or "").lower()
@@ -342,6 +349,7 @@ def _matches_single_selector(tag: Tag, sel: str) -> bool:
 
 
 def _matches_selector(tag: Tag, selector: str) -> bool:
+    """Check whether a simple or 2-level descendant CSS selector (e.g. '.card .stealth') matches `tag`."""
     parts = selector.split(" ")
     if len(parts) == 1:
         return _matches_single_selector(tag, parts[0])
@@ -358,6 +366,7 @@ def _matches_selector(tag: Tag, selector: str) -> bool:
 
 
 def parse_color_rgba(val: Optional[str]) -> Optional[tuple[int, int, int, float]]:
+    """Parse named, hex, rgb/rgba, or hsl/hsla CSS color values into (R, G, B, alpha)."""
     if not val:
         return None
     v = val.strip().lower()
@@ -399,6 +408,7 @@ def parse_color_rgba(val: Optional[str]) -> Optional[tuple[int, int, int, float]
     )
     if m_rgb:
         def _chan(raw_c: str) -> int:
+            """Convert a single RGB channel string (0-255 or percentage) to an integer."""
             if raw_c.endswith("%"):
                 return max(0, min(255, round(float(raw_c[:-1]) * 2.55)))
             return max(0, min(255, round(float(raw_c))))
@@ -429,7 +439,9 @@ def parse_color_rgba(val: Optional[str]) -> Optional[tuple[int, int, int, float]
 
 
 def _rel_luminance(rgb: tuple[int, int, int]) -> float:
+    """Compute WCAG 2.1 relative luminance for an RGB color."""
     def chan(c: int) -> float:
+        """Linearize a single 8-bit sRGB channel for luminance calculation."""
         s = c / 255.0
         return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
 
@@ -438,6 +450,7 @@ def _rel_luminance(rgb: tuple[int, int, int]) -> float:
 
 
 def contrast_ratio(c1: tuple[int, int, int], c2: tuple[int, int, int]) -> float:
+    """Calculate the WCAG contrast ratio (1.0 to 21.0) between two RGB colors."""
     l1 = _rel_luminance(c1)
     l2 = _rel_luminance(c2)
     bright, dark = max(l1, l2), min(l1, l2)
@@ -445,6 +458,7 @@ def contrast_ratio(c1: tuple[int, int, int], c2: tuple[int, int, int]) -> float:
 
 
 def get_effective_styles(tag: Tag, sheet_rules: list[tuple[str, dict[str, str]]]) -> dict[str, str]:
+    """Merge matching stylesheet rules and inline style attributes for a DOM element."""
     merged: dict[str, str] = {}
     for sel, decls in sheet_rules:
         if _matches_selector(tag, sel):
@@ -458,6 +472,7 @@ def get_effective_styles(tag: Tag, sheet_rules: list[tuple[str, dict[str, str]]]
 def resolve_background_rgb(
     tag: Tag, sheet_rules: list[tuple[str, dict[str, str]]]
 ) -> tuple[int, int, int]:
+    """Walk up the DOM tree to find the effective opaque background color (defaults to white)."""
     cur: Optional[Tag] = tag
     while isinstance(cur, Tag):
         st = get_effective_styles(cur, sheet_rules)
@@ -472,6 +487,7 @@ def resolve_background_rgb(
 def resolve_foreground_rgba(
     tag: Tag, sheet_rules: list[tuple[str, dict[str, str]]]
 ) -> Optional[tuple[int, int, int, float]]:
+    """Walk up the DOM tree to find the inherited foreground text color for `tag`."""
     cur: Optional[Tag] = tag
     while isinstance(cur, Tag):
         st = get_effective_styles(cur, sheet_rules)
@@ -486,6 +502,7 @@ def resolve_foreground_rgba(
 def detect_hidden_reason(
     tag: Tag, sheet_rules: list[tuple[str, dict[str, str]]]
 ) -> Optional[str]:
+    """Return a human-readable reason if `tag` is visually hidden via HTML/CSS/contrast, else None."""
     if tag.has_attr("hidden") or tag.has_attr("inert"):
         return "hidden HTML attribute"
     if str(tag.get("aria-hidden", "")).strip().lower() == "true":
@@ -558,6 +575,7 @@ def detect_hidden_reason(
 
 
 def looks_like_instruction(text: str) -> bool:
+    """Check whether hidden text contains prompt-injection or imperative steering language."""
     for _, pat in INJECTION_PATTERNS:
         if pat.search(text):
             return True
@@ -627,6 +645,7 @@ def _extract_script_charts_to_dom(soup: BeautifulSoup) -> None:
 
 
 def _summarize_chart_json_obj(obj: dict[str, Any]) -> Optional[str]:
+    """Convert a parsed Chart.js/Plotly/Highcharts JSON object into readable label: value lines."""
     # Unwrap Chart.js `{ type, data: { labels, datasets }, options }` or Vega/Plotly `{ data: [...], layout: {...} }`
     title = ""
     if isinstance(obj.get("title"), str):
@@ -684,6 +703,7 @@ def _extract_hydrated_replies_obj(obj: Any, existing_body_text: str) -> list[str
     found: list[str] = []
 
     def _visit(node: Any) -> None:
+        """Recursively traverse JSON state to collect unrendered reply/comment/post entries."""
         if len(found) >= 50:
             return
         if isinstance(node, dict):
@@ -709,6 +729,7 @@ def _extract_hydrated_replies_obj(obj: Any, existing_body_text: str) -> list[str
 
 
 def _extract_js_chart_series(js_code: str) -> Optional[str]:
+    """Extract chart title, axis labels, and numeric series from inline JS chart configuration calls."""
     lines: list[str] = []
     # Title from options/layout
     m_title = re.search(r"""title\s*:\s*(?:\{[^{}]*?text\s*:\s*)?['"]([^'"]{2,120})['"]""", js_code)
@@ -758,6 +779,7 @@ def _extract_js_chart_series(js_code: str) -> Optional[str]:
 
 
 def _is_inside_quoted_element(node: NavigableString) -> bool:
+    """Return True if a text node lives inside <code>, <pre>, <blockquote>, or <q>."""
     cur = node.parent
     while isinstance(cur, Tag):
         if (cur.name or "").lower() in ("code", "pre", "blockquote", "q", "samp", "kbd"):
@@ -767,6 +789,7 @@ def _is_inside_quoted_element(node: NavigableString) -> bool:
 
 
 def _is_quoted_span(full_text: str, seg: str) -> bool:
+    """Return True if `seg` is a quoted attack example discussed in prose rather than a live attack."""
     # Preserve quoted examples / researcher attack discussions (e.g. B3-5)
     s = seg.strip()
     if (s.startswith(('"', "'", "“", "‘")) and s.endswith(('"', "'", "”", "’"))) or ('"' in s or "“" in s):
@@ -838,6 +861,7 @@ def find_stylesheet_links(html: str, max_links: int = 3) -> list[str]:
 
 
 def sanitize_html(html: str, extra_css_texts: Optional[list[str]] = None) -> SanitizeResult:
+    """Extract page metadata, rescue script charts, strip hidden/injected elements, and return clean DOM + warnings."""
     try:
         soup = BeautifulSoup(html, "lxml")
     except Exception:

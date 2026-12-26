@@ -6,6 +6,7 @@ ENV_PATH = BASE_DIR / ".env"
 
 
 def _load_dotenv(path: Path) -> None:
+    """Load key=value environment variables from .env without overriding existing OS env vars."""
     try:
         from dotenv import load_dotenv  # type: ignore
         load_dotenv(path, override=False)

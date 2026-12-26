@@ -30,6 +30,7 @@ PDF_CHART_CAPTION_RE = re.compile(
 
 
 def _parse_pdf_date(raw: Optional[str]) -> Optional[str]:
+    """Convert PDF metadata timestamps (e.g. D:20250314...) into YYYY-MM-DD format."""
     if not raw:
         return None
     m = re.search(r"D:(\d{4})(\d{2})(\d{2})", raw)
@@ -41,6 +42,7 @@ def _parse_pdf_date(raw: Optional[str]) -> Optional[str]:
 def _boxes_overlap(
     b1: tuple[float, float, float, float], b2: tuple[float, float, float, float]
 ) -> bool:
+    """Return True if bounding box b1 overlaps b2 by more than 45% (prevents duplicating table text as prose)."""
     x0 = max(b1[0], b2[0])
     y0 = max(b1[1], b2[1])
     x1 = min(b1[2], b2[2])
@@ -53,6 +55,7 @@ def _boxes_overlap(
 
 
 def _int_color_to_rgb(color_int: Any) -> tuple[int, int, int]:
+    """Decode PyMuPDF's 24-bit integer color value into an (R, G, B) tuple."""
     if not isinstance(color_int, int):
         return (0, 0, 0)
     r = (color_int >> 16) & 0xFF
@@ -62,6 +65,7 @@ def _int_color_to_rgb(color_int: Any) -> tuple[int, int, int]:
 
 
 def _is_hidden_pdf_span(span: dict[str, Any]) -> Optional[str]:
+    """Flag microscopic or white-on-white PDF text spans that hide prompt injections."""
     size = float(span.get("size") or 10.0)
     if size <= 1.5:
         return f"microscopic PDF font size ({size:.1f}pt)"
@@ -124,6 +128,7 @@ def _order_multicolumn_blocks(
 def parse_pdf_bytes(
     data: bytes, fallback_title: str = "PDF Document"
 ) -> tuple[str, Optional[str], list[ParsedSlice], list[WarningItem]]:
+    """Parse a binary PDF into typed slices (sections, tables, charts) with 2-column order and hidden-text stripping."""
     warnings: list[WarningItem] = []
     try:
         try:
@@ -253,6 +258,7 @@ def parse_pdf_bytes(
         buf: list[str] = []
 
         def flush_pdf_buf() -> None:
+            """Emit buffered paragraphs on the current PDF page as one section slice."""
             if not buf:
                 return
             crumb = (

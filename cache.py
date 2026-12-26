@@ -35,11 +35,13 @@ class ParsedPage:
 
 
 def normalize_cache_url(url: str) -> str:
+    """Strip URL #fragments and whitespace so identical pages share one cache entry."""
     clean, _ = urldefrag(url.strip())
     return clean
 
 
 def account_scope_hash(account: Optional[AccountInput]) -> str:
+    """Hash account credentials into an opaque cache key to isolate authenticated pages without storing secrets."""
     if account is None:
         return "anon"
     if not (account.username or account.password or account.cookie or account.login_url):
@@ -52,6 +54,7 @@ class AsyncPageCache:
     """Async TTL + LRU cache with per-key single-flight locks."""
 
     def __init__(self, max_entries: int = CACHE_MAX_ENTRIES, ttl_sec: int = CACHE_TTL_SEC) -> None:
+        """Initialize the in-memory page cache with an LRU size cap and expiration TTL."""
         self._max_entries = max_entries
         self._ttl_sec = ttl_sec
         self._store: OrderedDict[str, ParsedPage] = OrderedDict()
@@ -59,9 +62,11 @@ class AsyncPageCache:
         self._guard = asyncio.Lock()
 
     def make_key(self, url: str, account: Optional[AccountInput]) -> str:
+        """Build a cache key scoped by normalized URL and hashed account identity."""
         return f"{normalize_cache_url(url)}::{account_scope_hash(account)}"
 
     async def get(self, key: str) -> Optional[ParsedPage]:
+        """Return a cached ParsedPage if present and unexpired, updating LRU recency."""
         async with self._guard:
             entry = self._store.get(key)
             if entry is None:
@@ -73,6 +78,7 @@ class AsyncPageCache:
             return entry
 
     async def set(self, key: str, page: ParsedPage) -> None:
+        """Store a parsed page in the cache and evict the oldest entry if over capacity."""
         async with self._guard:
             self._store[key] = page
             self._store.move_to_end(key)
@@ -85,6 +91,7 @@ class AsyncPageCache:
         account: Optional[AccountInput],
         loader: Callable[[], Awaitable[ParsedPage]],
     ) -> ParsedPage:
+        """Return cached page or run `loader` once per URL using a per-key lock to coalesce concurrent fetches."""
         key = self.make_key(url, account)
         cached = await self.get(key)
         if cached is not None:

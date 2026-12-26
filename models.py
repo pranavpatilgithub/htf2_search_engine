@@ -24,6 +24,7 @@ class EngineError(Exception):
     """Structured error mapped directly to { error: { code, message } }."""
 
     def __init__(self, code: ErrorCode, message: str, status_code: int = 400) -> None:
+        """Create a structured engine error with an agent-search/1 error code and HTTP status."""
         super().__init__(message)
         self.code: ErrorCode = code
         self.message = message
@@ -41,9 +42,11 @@ class AccountInput(BaseModel):
     cookie: str = Field(default="", repr=False)
 
     def __repr__(self) -> str:
+        """Return a redacted representation so credentials are never printed in logs."""
         return "AccountInput([REDACTED])"
 
     def __str__(self) -> str:
+        """Return a redacted string so credentials are never exposed in tracebacks."""
         return "AccountInput([REDACTED])"
 
 
@@ -62,6 +65,7 @@ class WarningItem(BaseModel):
     detail: str
 
     def clamped(self) -> "WarningItem":
+        """Trim warning detail to the 300-character agent-search/1 wire limit."""
         detail = self.detail.strip()
         if len(detail) > 300:
             detail = detail[:297] + "..."
